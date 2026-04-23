@@ -1,0 +1,9 @@
+# Top-level pinned deps for local dev / linting / unit tests.
+# Airflow and NiFi containers have their own pinned requirements in their Dockerfiles.
+clickhouse-connect==0.7.19
+pyarrow==16.1.0
+requests==2.32.3
+pydantic==2.8.2
+pydantic-settings==2.4.0
+python-dotenv==1.0.1
+pytest==8.3.2

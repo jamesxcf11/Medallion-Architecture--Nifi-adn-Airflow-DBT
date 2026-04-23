@@ -1,0 +1,176 @@
+# Mini-Project: Global Logistics Medallion Pipeline
+# `docker-compose down -v && docker-compose up` must boot the full stack from zero.
+#
+# Services:
+#   - clickhouse   : warehouse (medallion bronze/silver/gold)
+#   - nifi         : realtime OpenSky -> bronze.flights_raw
+#   - airflow-init : one-shot DB migration + admin user
+#   - airflow      : scheduler + webserver (LocalExecutor)
+#   - postgres     : Airflow metadata DB
+
+name: medallion
+
+x-airflow-common: &airflow-common
+  build:
+    context: .
+    dockerfile: airflow/Dockerfile
+  environment:
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY}
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+    AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "false"
+    PYTHONPATH: /opt/airflow:/opt/airflow/pipeline_src
+    # Pipeline settings (mirrored from .env)
+    CLICKHOUSE_HOST: clickhouse
+    CLICKHOUSE_HTTP_PORT: ${CLICKHOUSE_HTTP_PORT}
+    CLICKHOUSE_USER: ${CLICKHOUSE_USER}
+    CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+    TLC_DATASET: ${TLC_DATASET}
+    TLC_MONTH: ${TLC_MONTH}
+    TLC_BASE_URL: ${TLC_BASE_URL}
+    DATA_DIR: /opt/airflow/data
+  volumes:
+    - ./airflow/dags:/opt/airflow/dags
+    - ./airflow/logs:/opt/airflow/logs
+    - ./airflow/plugins:/opt/airflow/plugins
+    - ./pipeline:/opt/airflow/pipeline_src/pipeline
+    - ./dbt:/opt/airflow/dbt
+    - ./data:/opt/airflow/data
+  user: "${AIRFLOW_UID:-50000}:0"
+  depends_on:
+    postgres:
+      condition: service_healthy
+    clickhouse:
+      condition: service_healthy
+
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8
+    container_name: medallion_clickhouse
+    environment:
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    ports:
+      - "${CLICKHOUSE_HTTP_PORT}:8123"
+      - "${CLICKHOUSE_TCP_PORT}:9000"
+    volumes:
+      - ./clickhouse/init:/docker-entrypoint-initdb.d:ro
+      - ./clickhouse/config.d:/etc/clickhouse-server/config.d:ro
+      - clickhouse_data:/var/lib/clickhouse
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8123/ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: medallion_postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "${POSTGRES_USER}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  airflow-init:
+    <<: *airflow-common
+    container_name: medallion_airflow_init
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        airflow db migrate
+        airflow users create \
+          --username "${AIRFLOW_ADMIN_USER}" \
+          --password "${AIRFLOW_ADMIN_PASSWORD}" \
+          --firstname Admin --lastname User \
+          --role Admin --email admin@example.com || true
+    restart: "no"
+
+  airflow-scheduler:
+    <<: *airflow-common
+    container_name: medallion_airflow_scheduler
+    command: scheduler
+    restart: unless-stopped
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+
+  airflow-webserver:
+    <<: *airflow-common
+    container_name: medallion_airflow_webserver
+    command: webserver
+    ports:
+      - "${AIRFLOW_WEBSERVER_PORT}:8080"
+    restart: unless-stopped
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 20s
+      timeout: 10s
+      retries: 10
+
+  nifi:
+    build:
+      context: .
+      dockerfile: nifi/Dockerfile
+    container_name: medallion_nifi
+    environment:
+      SINGLE_USER_CREDENTIALS_USERNAME: ${NIFI_SINGLE_USER_USERNAME}
+      SINGLE_USER_CREDENTIALS_PASSWORD: ${NIFI_SINGLE_USER_PASSWORD}
+      NIFI_WEB_HTTP_PORT: ${NIFI_WEB_HTTP_PORT}
+      NIFI_WEB_HTTPS_PORT: ""
+      NIFI_WEB_PROXY_HOST: localhost:${NIFI_WEB_HTTP_PORT}
+      NIFI_SENSITIVE_PROPS_KEY: ${NIFI_SENSITIVE_PROPS_KEY}
+      # Exposed as NiFi Variable Registry values via environment.
+      OPENSKY_BBOX_LAMIN: ${OPENSKY_BBOX_LAMIN}
+      OPENSKY_BBOX_LAMAX: ${OPENSKY_BBOX_LAMAX}
+      OPENSKY_BBOX_LOMIN: ${OPENSKY_BBOX_LOMIN}
+      OPENSKY_BBOX_LOMAX: ${OPENSKY_BBOX_LOMAX}
+    ports:
+      - "${NIFI_WEB_HTTP_PORT}:${NIFI_WEB_HTTP_PORT}"
+    volumes:
+      - ./nifi/flows:/opt/nifi/flows:ro
+      - nifi_conf:/opt/nifi/nifi-current/conf
+      - nifi_state:/opt/nifi/nifi-current/state
+      - nifi_content:/opt/nifi/nifi-current/content_repository
+      - nifi_database:/opt/nifi/nifi-current/database_repository
+      - nifi_flowfile:/opt/nifi/nifi-current/flowfile_repository
+      - nifi_provenance:/opt/nifi/nifi-current/provenance_repository
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  clickhouse_data:
+  postgres_data:
+  nifi_conf:
+  nifi_state:
+  nifi_content:
+  nifi_database:
+  nifi_flowfile:
+  nifi_provenance:

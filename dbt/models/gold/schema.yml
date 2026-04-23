@@ -1,0 +1,33 @@
+version: 2
+
+models:
+  - name: gold_taxi_daily
+    description: "Daily taxi revenue + trip counts per pickup zone."
+    columns:
+      - name: trip_date
+        tests: [not_null]
+      - name: pu_location_id
+        tests: [not_null]
+      - name: trip_count
+        tests: [not_null]
+
+  - name: gold_flights_hourly
+    description: "Hourly flight activity over the NYC bounding box, per origin country."
+    columns:
+      - name: event_hour
+        tests: [not_null]
+      - name: origin_country
+        tests: [not_null]
+
+  - name: gold_taxi_hourly
+    description: "Rush-hour heatmap: trips + revenue by day_of_week x hour_of_day (January 2024)."
+    columns:
+      - name: day_of_week
+        tests:
+          - not_null
+          - accepted_values:
+              values: [1, 2, 3, 4, 5, 6, 7]
+      - name: hour_of_day
+        tests: [not_null]
+      - name: trip_count
+        tests: [not_null]

@@ -1,0 +1,4 @@
+"Run","ElapsedSec","BatchDAG","GoldDAG","BronzeFlights","BronzeTaxi","SilverFlights","SilverTaxi","GoldFlightsHr","GoldTaxiDaily","GoldTaxiHourly","DLQ"
+"1","459","success","success","0","2888510","0","2709552","0","6759","168","0"
+"2","439","success","success","0","2888510","0","2709552","0","6759","168","0"
+"3","437","success","success","0","2888510","0","2709514","0","6759","168","0"

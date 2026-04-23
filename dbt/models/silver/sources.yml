@@ -1,0 +1,18 @@
+version: 2
+
+sources:
+  - name: bronze
+    database: bronze
+    schema: bronze
+    tables:
+      - name: taxi_raw
+        description: "Raw NYC TLC Yellow Taxi trips, loaded live from CloudFront."
+      - name: flights_raw
+        description: "Raw OpenSky state vectors from the NYC bounding box."
+
+  - name: silver
+    database: silver
+    schema: silver
+    tables:
+      - name: flights
+        description: "Cleansed live flight states (materialized by ClickHouse MV from bronze)."

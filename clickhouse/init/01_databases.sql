@@ -1,0 +1,4 @@
+-- Medallion databases. Idempotent: safe to re-run.
+CREATE DATABASE IF NOT EXISTS bronze;
+CREATE DATABASE IF NOT EXISTS silver;
+CREATE DATABASE IF NOT EXISTS gold;

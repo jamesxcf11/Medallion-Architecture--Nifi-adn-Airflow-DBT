@@ -1,0 +1,24 @@
+version: 2
+
+models:
+  - name: silver_taxi_trips
+    description: "Typed, null-filtered NYC TLC Yellow Taxi trips."
+    columns:
+      - name: vendor_id
+        tests: [not_null]
+      - name: pickup_datetime
+        tests: [not_null]
+      - name: pu_location_id
+        tests: [not_null]
+      - name: payment_type
+        description: "1=credit card, 2=cash (Silver drops types 3, 4)."
+        tests:
+          - not_null
+          - accepted_values:
+              values: [1, 2]
+      - name: trip_distance_mi
+        tests:
+          - not_null
+      - name: total_amount
+        tests:
+          - not_null
